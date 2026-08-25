@@ -26,6 +26,7 @@ import javax.sound.sampled.Mixer
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlin.coroutines.resume
 
 internal actual fun instantiateAudioOutputBridge(config: AudioConfig): AudioOutputBridge {
     return JavaSoundOutputBridge(config)
@@ -150,11 +151,125 @@ internal actual fun isAudioInputSupported(): Boolean {
 }
 
 internal actual fun getAudioPermissionState(context: Any?): AudioPermissionState {
-    return AudioPermissionState.GRANTED
+    return MacOSAudioPermissions.getPermissionState()
 }
 
 internal actual suspend fun requestAudioPermission(context: Any?): AudioPermissionState {
-    return AudioPermissionState.GRANTED
+    return MacOSAudioPermissions.requestPermission()
+}
+
+private object MacOSAudioPermissions {
+    private val isMacOS: Boolean by lazy {
+        System.getProperty("os.name").lowercase().contains("mac")
+    }
+
+    @com.sun.jna.Structure.FieldOrder("isa", "flags", "reserved", "invoke", "descriptor")
+    class ObjCBlock : com.sun.jna.Structure() {
+        @JvmField var isa: com.sun.jna.Pointer? = null
+        @JvmField var flags: Int = 0x50000000
+        @JvmField var reserved: Int = 0
+        @JvmField var invoke: com.sun.jna.Callback? = null
+        @JvmField var descriptor: com.sun.jna.Pointer? = null
+    }
+
+    @com.sun.jna.Structure.FieldOrder("reserved", "size")
+    class ObjCBlockDescriptor : com.sun.jna.Structure() {
+        @JvmField var reserved: Long = 0L
+        @JvmField var size: Long = 32L
+    }
+
+    private interface BlockCallback : com.sun.jna.Callback {
+        fun callback(blockPtr: com.sun.jna.Pointer?, granted: Boolean)
+    }
+
+    fun getPermissionState(): AudioPermissionState {
+        if (!isMacOS) return AudioPermissionState.GRANTED
+        return try {
+            val libObjC = com.sun.jna.NativeLibrary.getInstance("objc")
+            val libAV = com.sun.jna.NativeLibrary.getInstance("AVFoundation")
+
+            val getClass = libObjC.getFunction("objc_getClass")
+            val selReg = libObjC.getFunction("sel_registerName")
+            val msgSend = libObjC.getFunction("objc_msgSend")
+
+            val avCaptureDeviceCls = getClass.invokePointer(arrayOf("AVCaptureDevice")) ?: return AudioPermissionState.GRANTED
+            val selAuthStatus = selReg.invokePointer(arrayOf("authorizationStatusForMediaType:")) ?: return AudioPermissionState.GRANTED
+            val mediaTypeVar = libAV.getGlobalVariableAddress("AVMediaTypeAudio")
+            val mediaTypePtr = mediaTypeVar.getPointer(0)
+
+            val status = msgSend.invokeInt(arrayOf(avCaptureDeviceCls, selAuthStatus, mediaTypePtr))
+            when (status) {
+                0 -> AudioPermissionState.UNDETERMINED
+                1, 2 -> AudioPermissionState.DENIED
+                3 -> AudioPermissionState.GRANTED
+                else -> AudioPermissionState.UNDETERMINED
+            }
+        } catch (e: Throwable) {
+            println("MacOSAudioPermissions getPermissionState exception: $e")
+            AudioPermissionState.GRANTED
+        }
+    }
+
+    suspend fun requestPermission(): AudioPermissionState {
+        if (!isMacOS) return AudioPermissionState.GRANTED
+        val current = getPermissionState()
+        if (current != AudioPermissionState.UNDETERMINED && current != AudioPermissionState.DENIED) {
+            return current
+        }
+
+        return kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
+            try {
+                val libObjC = com.sun.jna.NativeLibrary.getInstance("objc")
+                val libAV = com.sun.jna.NativeLibrary.getInstance("AVFoundation")
+
+                val getClass = libObjC.getFunction("objc_getClass")
+                val selReg = libObjC.getFunction("sel_registerName")
+                val msgSend = libObjC.getFunction("objc_msgSend")
+
+                val avCaptureDeviceCls = getClass.invokePointer(arrayOf("AVCaptureDevice"))
+                val selReqAccess = selReg.invokePointer(arrayOf("requestAccessForMediaType:completionHandler:"))
+                val mediaTypeVar = libAV.getGlobalVariableAddress("AVMediaTypeAudio")
+                val mediaTypePtr = mediaTypeVar.getPointer(0)
+
+                if (avCaptureDeviceCls == null || selReqAccess == null || mediaTypePtr == null) {
+                    continuation.resume(AudioPermissionState.GRANTED)
+                    return@suspendCancellableCoroutine
+                }
+
+                val descriptor = ObjCBlockDescriptor()
+                descriptor.reserved = 0L
+                descriptor.size = 32L
+                descriptor.write()
+
+                val block = ObjCBlock()
+                val globalBlockVar = libObjC.getGlobalVariableAddress("_NSConcreteGlobalBlock")
+                block.isa = globalBlockVar
+                block.flags = 0x50000000
+                block.reserved = 0
+                block.descriptor = descriptor.pointer
+
+                val callback = object : BlockCallback {
+                    override fun callback(blockPtr: com.sun.jna.Pointer?, granted: Boolean) {
+                        if (continuation.isActive) {
+                            continuation.resume(
+                                if (granted) AudioPermissionState.GRANTED else AudioPermissionState.DENIED
+                            )
+                        }
+                    }
+                }
+
+                block.invoke = callback
+                block.write()
+
+                msgSend.invokeVoid(arrayOf(avCaptureDeviceCls, selReqAccess, mediaTypePtr, block.pointer))
+            } catch (e: Throwable) {
+                println("MacOSAudioPermissions requestPermission exception: $e")
+                if (continuation.isActive) {
+                    continuation.resume(AudioPermissionState.GRANTED)
+                }
+            }
+        }
+    }
 }
 
 internal actual fun getOutputDevicesFlow(): kotlinx.coroutines.flow.Flow<List<AudioDeviceInfo>> {

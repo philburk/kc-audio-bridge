@@ -60,6 +60,7 @@ kotlin {
             implementation(libs.kotlin.test)
         }
         desktopMain.dependencies {
+            implementation(libs.jna)
         }
     }
 }
