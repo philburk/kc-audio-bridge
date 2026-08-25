@@ -12,7 +12,7 @@ plugins {
 }
 
 group = "com.softsynth"
-version = "0.4.0"
+version = "0.4.1"
 
 kotlin {
     jvmToolchain(17)
@@ -93,7 +93,7 @@ publishing {
 
         pom {
             name.set("kc-audio-bridge")
-            description.set("Cross-platform audio output for Kotlin/Compose apps on Android, Web, and Desktop")
+            description.set("Cross-platform audio output and input for Kotlin/Compose apps on Android, Web, and Desktop")
             url.set("https://github.com/philburk/kc-audio-bridge")
 
             licenses {
