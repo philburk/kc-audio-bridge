@@ -158,7 +158,9 @@ internal actual suspend fun requestAudioPermission(context: Any?): AudioPermissi
     return MacOSAudioPermissions.requestPermission()
 }
 
-private object MacOSAudioPermissions {
+internal object MacOSAudioPermissions {
+    internal const val BLOCK_IS_GLOBAL: Int = 1 shl 28
+
     private val isMacOS: Boolean by lazy {
         System.getProperty("os.name").lowercase().contains("mac")
     }
@@ -166,7 +168,7 @@ private object MacOSAudioPermissions {
     @com.sun.jna.Structure.FieldOrder("isa", "flags", "reserved", "invoke", "descriptor")
     class ObjCBlock : com.sun.jna.Structure() {
         @JvmField var isa: com.sun.jna.Pointer? = null
-        @JvmField var flags: Int = 0x50000000
+        @JvmField var flags: Int = BLOCK_IS_GLOBAL
         @JvmField var reserved: Int = 0
         @JvmField var invoke: com.sun.jna.Callback? = null
         @JvmField var descriptor: com.sun.jna.Pointer? = null
@@ -179,7 +181,100 @@ private object MacOSAudioPermissions {
     }
 
     private interface BlockCallback : com.sun.jna.Callback {
-        fun callback(blockPtr: com.sun.jna.Pointer?, granted: Boolean)
+        fun callback(blockPtr: com.sun.jna.Pointer?, granted: Byte)
+    }
+
+    private class NativePermissionBlock(
+        val descriptor: ObjCBlockDescriptor,
+        val callback: BlockCallback,
+        val block: ObjCBlock
+    )
+
+    private val pendingLock = Any()
+    private val pendingContinuations = mutableListOf<kotlinx.coroutines.CancellableContinuation<AudioPermissionState>>()
+    private var requestInFlight = false
+    private var cachedBlock: NativePermissionBlock? = null
+
+    private fun getOrCreateBlock(libObjC: com.sun.jna.NativeLibrary): NativePermissionBlock {
+        synchronized(pendingLock) {
+            cachedBlock?.let { return it }
+
+            val block = ObjCBlock()
+            val descriptor = ObjCBlockDescriptor()
+            descriptor.reserved = 0L
+            descriptor.size = block.size().toLong()
+            descriptor.write()
+
+            val callback = object : BlockCallback {
+                override fun callback(blockPtr: com.sun.jna.Pointer?, granted: Byte) {
+                    onPermissionResult(granted != 0.toByte())
+                }
+            }
+
+            block.isa = libObjC.getGlobalVariableAddress("_NSConcreteGlobalBlock")
+            block.flags = BLOCK_IS_GLOBAL
+            block.reserved = 0
+            block.descriptor = descriptor.pointer
+            block.invoke = callback
+            block.write()
+
+            return NativePermissionBlock(descriptor, callback, block).also {
+                cachedBlock = it
+            }
+        }
+    }
+
+    internal fun getOrCreatePermissionBlockPointer(): com.sun.jna.Pointer {
+        val libObjC = com.sun.jna.NativeLibrary.getInstance("objc")
+        return getOrCreateBlock(libObjC).block.pointer
+    }
+
+    private fun onPermissionResult(granted: Boolean) {
+        val state = if (granted) AudioPermissionState.GRANTED else AudioPermissionState.DENIED
+        val toResume = synchronized(pendingLock) {
+            requestInFlight = false
+            val snapshot = pendingContinuations.toList()
+            pendingContinuations.clear()
+            snapshot
+        }
+        for (continuation in toResume) {
+            if (continuation.isActive) {
+                continuation.resume(state)
+            }
+        }
+    }
+
+    internal suspend fun requestPermissionWithBlock(
+        dispatchNativeRequest: (com.sun.jna.Pointer) -> Unit
+    ): AudioPermissionState {
+        return kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
+            val shouldInvokeNative = synchronized(pendingLock) {
+                pendingContinuations.add(continuation)
+                if (!requestInFlight) {
+                    requestInFlight = true
+                    true
+                } else {
+                    false
+                }
+            }
+            continuation.invokeOnCancellation {
+                synchronized(pendingLock) {
+                    pendingContinuations.remove(continuation)
+                }
+            }
+            if (!shouldInvokeNative) {
+                return@suspendCancellableCoroutine
+            }
+
+            try {
+                val libObjC = com.sun.jna.NativeLibrary.getInstance("objc")
+                val nativeBlock = getOrCreateBlock(libObjC)
+                dispatchNativeRequest(nativeBlock.block.pointer)
+            } catch (e: Throwable) {
+                println("MacOSAudioPermissions requestPermission exception: $e")
+                onPermissionResult(granted = true)
+            }
+        }
     }
 
     fun getPermissionState(): AudioPermissionState {
@@ -197,11 +292,11 @@ private object MacOSAudioPermissions {
             val mediaTypeVar = libAV.getGlobalVariableAddress("AVMediaTypeAudio")
             val mediaTypePtr = mediaTypeVar.getPointer(0)
 
-            val status = msgSend.invokeInt(arrayOf(avCaptureDeviceCls, selAuthStatus, mediaTypePtr))
+            val status = msgSend.invokeLong(arrayOf(avCaptureDeviceCls, selAuthStatus, mediaTypePtr))
             when (status) {
-                0 -> AudioPermissionState.UNDETERMINED
-                1, 2 -> AudioPermissionState.DENIED
-                3 -> AudioPermissionState.GRANTED
+                0L -> AudioPermissionState.UNDETERMINED
+                1L, 2L -> AudioPermissionState.DENIED
+                3L -> AudioPermissionState.GRANTED
                 else -> AudioPermissionState.UNDETERMINED
             }
         } catch (e: Throwable) {
@@ -217,57 +312,25 @@ private object MacOSAudioPermissions {
             return current
         }
 
-        return kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
-            try {
-                val libObjC = com.sun.jna.NativeLibrary.getInstance("objc")
-                val libAV = com.sun.jna.NativeLibrary.getInstance("AVFoundation")
+        return requestPermissionWithBlock { blockPointer ->
+            val libObjC = com.sun.jna.NativeLibrary.getInstance("objc")
+            val libAV = com.sun.jna.NativeLibrary.getInstance("AVFoundation")
 
-                val getClass = libObjC.getFunction("objc_getClass")
-                val selReg = libObjC.getFunction("sel_registerName")
-                val msgSend = libObjC.getFunction("objc_msgSend")
+            val getClass = libObjC.getFunction("objc_getClass")
+            val selReg = libObjC.getFunction("sel_registerName")
+            val msgSend = libObjC.getFunction("objc_msgSend")
 
-                val avCaptureDeviceCls = getClass.invokePointer(arrayOf("AVCaptureDevice"))
-                val selReqAccess = selReg.invokePointer(arrayOf("requestAccessForMediaType:completionHandler:"))
-                val mediaTypeVar = libAV.getGlobalVariableAddress("AVMediaTypeAudio")
-                val mediaTypePtr = mediaTypeVar.getPointer(0)
+            val avCaptureDeviceCls = getClass.invokePointer(arrayOf("AVCaptureDevice"))
+            val selReqAccess = selReg.invokePointer(arrayOf("requestAccessForMediaType:completionHandler:"))
+            val mediaTypeVar = libAV.getGlobalVariableAddress("AVMediaTypeAudio")
+            val mediaTypePtr = mediaTypeVar.getPointer(0)
 
-                if (avCaptureDeviceCls == null || selReqAccess == null || mediaTypePtr == null) {
-                    continuation.resume(AudioPermissionState.GRANTED)
-                    return@suspendCancellableCoroutine
-                }
-
-                val descriptor = ObjCBlockDescriptor()
-                descriptor.reserved = 0L
-                descriptor.size = 32L
-                descriptor.write()
-
-                val block = ObjCBlock()
-                val globalBlockVar = libObjC.getGlobalVariableAddress("_NSConcreteGlobalBlock")
-                block.isa = globalBlockVar
-                block.flags = 0x50000000
-                block.reserved = 0
-                block.descriptor = descriptor.pointer
-
-                val callback = object : BlockCallback {
-                    override fun callback(blockPtr: com.sun.jna.Pointer?, granted: Boolean) {
-                        if (continuation.isActive) {
-                            continuation.resume(
-                                if (granted) AudioPermissionState.GRANTED else AudioPermissionState.DENIED
-                            )
-                        }
-                    }
-                }
-
-                block.invoke = callback
-                block.write()
-
-                msgSend.invokeVoid(arrayOf(avCaptureDeviceCls, selReqAccess, mediaTypePtr, block.pointer))
-            } catch (e: Throwable) {
-                println("MacOSAudioPermissions requestPermission exception: $e")
-                if (continuation.isActive) {
-                    continuation.resume(AudioPermissionState.GRANTED)
-                }
+            if (avCaptureDeviceCls == null || selReqAccess == null || mediaTypePtr == null) {
+                onPermissionResult(granted = true)
+                return@requestPermissionWithBlock
             }
+
+            msgSend.invokeVoid(arrayOf(avCaptureDeviceCls, selReqAccess, mediaTypePtr, blockPointer))
         }
     }
 }
