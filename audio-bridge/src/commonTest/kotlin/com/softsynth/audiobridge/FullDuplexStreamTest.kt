@@ -250,6 +250,23 @@ class FullDuplexStreamTest {
         assertEquals(before, meter.takeLowest())
     }
 
+    /** The default sizes on the web should survive a busy main thread. The old size did not. */
+    @Test
+    fun largerWebBuffersSurviveBusyMainThread() = runTest {
+        for ((outputCapacity, expectedXRuns) in listOf(2048 to 1, 4096 to 0)) {
+            val clock = newClock()
+            val output = FakeOutput(clock, outputCapacity, burst = 128, isBlocking = false)
+            val input = FakeInput(clock, outputCapacity * 2, burst = 128)
+            val stream = newStream(input, output)
+            runFor(stream, 3.0) { startFrame, _, _ ->
+                if (startFrame == 1L * TEST_RATE) clock.block(TEST_RATE * 75L / 1000)
+            }
+            val stats = stream.statistics
+            assertEquals(expectedXRuns, stats.outputXRuns, "capacity = $outputCapacity, $stats")
+            assertEquals(0, stats.inputXRuns, "capacity = $outputCapacity, $stats")
+        }
+    }
+
     /** Return the latency in frames that was added by an underflow, measured a few seconds later. */
     private suspend fun TestScope.measureLatencyAdded(
         pipelineFrames: Int,

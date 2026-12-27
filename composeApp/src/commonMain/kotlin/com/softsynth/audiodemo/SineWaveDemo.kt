@@ -22,6 +22,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,6 +35,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.PI
@@ -76,12 +78,15 @@ class SineWaveGenerator(private var frequency: Float,
 @Composable
 fun SineWaveDemo(
     selectedOutputId: Int,
+    outputCapacity: Int,
     isEnabled: Boolean,
     onPlayingChanged: (isPlaying: Boolean) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     var isPlaying by remember { mutableStateOf(false) }
     var activeOutputDeviceName by remember { mutableStateOf("None") }
+    var activeCapacity by remember { mutableStateOf(0) }
+    var xRunCount by remember { mutableStateOf(0) }
 
     var audioBridge by remember { mutableStateOf<AudioOutputBridge?>(null) }
     var audioStreamJob by remember { mutableStateOf<Job?>(null) }
@@ -102,6 +107,7 @@ fun SineWaveDemo(
 
         val bridge = AudioOutputBridge.create {
             deviceId = selectedOutputId
+            bufferCapacityInFrames = outputCapacity
         }
         audioBridge = bridge
 
@@ -177,6 +183,15 @@ fun SineWaveDemo(
         }
     }
 
+    LaunchedEffect(audioBridge) {
+        val bridge = audioBridge ?: return@LaunchedEffect
+        while (true) {
+            activeCapacity = bridge.getBufferCapacityInFrames()
+            xRunCount = bridge.getXRunCount()
+            delay(200L)
+        }
+    }
+
     DisposableEffect(Unit) {
         onDispose {
             audioStreamJob?.cancel()
@@ -208,6 +223,7 @@ fun SineWaveDemo(
 
         if (isPlaying) {
             Text("Active Output Device: $activeOutputDeviceName")
+            Text("Buffer Capacity: $activeCapacity frames, XRuns: $xRunCount")
         }
     }
 }

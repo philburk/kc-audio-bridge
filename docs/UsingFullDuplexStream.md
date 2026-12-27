@@ -51,6 +51,11 @@ If you pass `null` for the input then the stream will just play. The input buffe
 On the web, an input cannot be started again after it has been stopped.
 So close the bridges and open new ones before running again.
 
+If you set `bufferCapacityInFrames` for the output, then set it to twice that size for the input.
+When your code is late, the input fills as fast as the output drains, so a small input buffer could overflow.
+A large input buffer does not add latency because it is kept nearly empty.
+See [Choosing the Buffer Capacity](UsingAudioBridge.md#choosing-the-buffer-capacity).
+
 ## States
 
 | `stream.state` | Meaning |

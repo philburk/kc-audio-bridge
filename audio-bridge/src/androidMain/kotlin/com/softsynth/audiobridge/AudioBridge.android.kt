@@ -57,6 +57,7 @@ internal class AudioTrackOutputBridge(private val config: AudioConfig) : AudioOu
         if (minBufferSize < 0) {
             return AudioResult.ERROR_INTERNAL
         }
+        val requestedSize = config.bufferCapacityInFrames * mChannelCount * Float.SIZE_BYTES
 
         mAudioTrack = AudioTrack.Builder()
             .setAudioAttributes(
@@ -72,7 +73,7 @@ internal class AudioTrackOutputBridge(private val config: AudioConfig) : AudioOu
                     .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
                     .build()
             )
-            .setBufferSizeInBytes(minBufferSize)
+            .setBufferSizeInBytes(maxOf(minBufferSize, requestedSize))
             .setTransferMode(AudioTrack.MODE_STREAM)
             .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
             .build()
@@ -188,6 +189,7 @@ internal class AudioRecordInputBridge(private val config: AudioConfig) : AudioIn
         if (minBufferSize < 0) {
             return AudioResult.ERROR_INTERNAL
         }
+        val requestedSize = config.bufferCapacityInFrames * mChannelCount * Float.SIZE_BYTES
 
         try {
             mAudioRecord = AudioRecord.Builder()
@@ -199,7 +201,7 @@ internal class AudioRecordInputBridge(private val config: AudioConfig) : AudioIn
                         .setChannelMask(channelMask)
                         .build()
                 )
-                .setBufferSizeInBytes(minBufferSize * 2)
+                .setBufferSizeInBytes(maxOf(minBufferSize * 2, requestedSize))
                 .build()
         } catch (e: SecurityException) {
             return AudioResult.ERROR_UNAVAILABLE

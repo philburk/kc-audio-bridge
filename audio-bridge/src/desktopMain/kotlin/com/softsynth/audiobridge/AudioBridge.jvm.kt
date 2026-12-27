@@ -39,7 +39,7 @@ internal class JavaSoundOutputBridge(private val config: AudioConfig) : AudioOut
     private val mChannelCount = config.channels
     private var mFormat: AudioFormat? = null
     private var mByteBuffer: ByteArray? = null
-    private val mAudioFramesPerJavaBuffer = 1024
+    private val mAudioFramesPerJavaBuffer = config.capacityOrDefault(1024)
     private var mDeviceName = "Default Output"
     private var mHasWritten = false
     private var mXRunCount = 0
@@ -101,7 +101,7 @@ internal class JavaSoundOutputBridge(private val config: AudioConfig) : AudioOut
         val byteBuffer = mByteBuffer ?: return -1
         if (numSamplesToProcess * 2 > byteBuffer.size) {
             numSamplesToProcess = byteBuffer.size / 2
-            framesToWrite = numSamplesToProcess / 2
+            framesToWrite = numSamplesToProcess / mChannelCount
         }
 
         val startSample: Int = offsetFrames * mChannelCount
@@ -378,7 +378,7 @@ internal class JavaSoundInputBridge(private val config: AudioConfig) : AudioInpu
     private var mByteBuffer: ByteArray? = null
     // This is larger than the output because the input can arrive in bursts of 512 frames. A buffer of
     // only two bursts is often full just before a normal read, and then any delay would lose data.
-    private val mAudioFramesPerJavaBuffer = 2048
+    private val mAudioFramesPerJavaBuffer = config.capacityOrDefault(2048)
     private var mDeviceName = "Default Input"
     private var mXRunCount = 0
 

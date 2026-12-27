@@ -23,11 +23,9 @@ let activeInputDeviceName = "Default Input";
 
 const STEREO = 2;
 
-// Queue parameters
-const capacityInFrames = 2048; // Must be power of two.
-const capacityInSamples = capacityInFrames * STEREO;
-const capacityFrameMask = capacityInFrames - 1; // bit mask
-const capacitySampleMask = capacityInSamples - 1;  // bit mask
+// Queue parameters, set when the output is opened.
+let outputCapacityInFrames = 4096; // Must be power of two.
+let outputCapacitySampleMask = outputCapacityInFrames * STEREO - 1; // bit mask
 
 // Define offsets in the shared int buffer for the FIFO control
 const INDEX_FRAMES_WRITTEN = 0;
@@ -108,7 +106,7 @@ function getOutputFramesPerBurst() {
 }
 
 function getOutputCapacityInFrames() {
-    return capacityInFrames;
+    return outputCapacityInFrames;
 }
 
 function getOutputFramesWritten() {
@@ -132,13 +130,14 @@ function setOutputFramesWritten(framesWritten) {
 // Function to write a pair of float values to the shared buffer
 function setAudioPair(framesWritten, left, right) {
     if (activeSharedFloatArray) {
-        const writeIndex = (framesWritten * STEREO) & capacitySampleMask;
+        const writeIndex = (framesWritten * STEREO) & outputCapacitySampleMask;
         activeSharedFloatArray[writeIndex] = left;
         activeSharedFloatArray[writeIndex + 1] = right;
     }
 }
 
-function startWebAudio(deviceIdHash = -1) {
+// The capacity must be a power of two.
+function startWebAudio(deviceIdHash = -1, capacityInFrames = 4096) {
     if (!window.crossOriginIsolated
             && window.location.hostname !== "localhost"
             && window.location.hostname !== "127.0.0.1") {
@@ -151,6 +150,8 @@ function startWebAudio(deviceIdHash = -1) {
 
         console.log("startWebAudio: initializing new SharedArrayBuffers for output playback...");
         const capacityInSamples = capacityInFrames * STEREO;
+        outputCapacityInFrames = capacityInFrames;
+        outputCapacitySampleMask = capacityInSamples - 1;
         const floatBufferSizeBytes = Float32Array.BYTES_PER_ELEMENT * capacityInSamples;
         activeFloatSharedBuffer = new SharedArrayBuffer(floatBufferSizeBytes);
         activeSharedFloatArray = new Float32Array(activeFloatSharedBuffer);
@@ -255,11 +256,10 @@ let inputWorkletNode;
 let mediaStream;
 let mediaStreamSource;
 
-// Input Queue parameters (2048 frames capacity, 1 channel/mono)
-const inputCapacityInFrames = 2048;
+// Input Queue parameters, set when the input is opened. It is mono.
 const INPUT_CHANNELS = 1;
-const inputCapacityInSamples = inputCapacityInFrames * INPUT_CHANNELS;
-const inputCapacitySampleMask = inputCapacityInSamples - 1;
+let inputCapacityInFrames = 8192; // Must be power of two.
+let inputCapacitySampleMask = inputCapacityInFrames * INPUT_CHANNELS - 1; // bit mask
 
 let activeInputFloatSharedBuffer = null;
 let activeInputSharedFloatArray = null;
@@ -300,14 +300,17 @@ function getAudioInputSample(framesRead, channel) {
     return 0.0;
 }
 
-function startWebAudioInput(deviceIdHash = -1) {
+// The capacity must be a power of two.
+function startWebAudioInput(deviceIdHash = -1, capacityInFrames = 8192) {
     try {
         if (!audioContext) {
             audioContext = new AudioContext();
         }
 
         console.log("startWebAudioInput: initializing new SharedArrayBuffers for input recording...");
-        const inputCapacityInSamples = inputCapacityInFrames * INPUT_CHANNELS;
+        const inputCapacityInSamples = capacityInFrames * INPUT_CHANNELS;
+        inputCapacityInFrames = capacityInFrames;
+        inputCapacitySampleMask = inputCapacityInSamples - 1;
         const floatBufferSizeBytes = Float32Array.BYTES_PER_ELEMENT * inputCapacityInSamples;
         activeInputFloatSharedBuffer = new SharedArrayBuffer(floatBufferSizeBytes);
         activeInputSharedFloatArray = new Float32Array(activeInputFloatSharedBuffer);

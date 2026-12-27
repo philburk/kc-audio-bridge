@@ -31,11 +31,11 @@ external fun getOutputFramesPerBurst(): Int
 external fun getOutputCapacityInFrames(): Int
 external fun getOutputXRunCount(): Int
 external fun setOutputFramesWritten(value: Int)
-external fun startWebAudio(deviceIdHash: Int)
+external fun startWebAudio(deviceIdHash: Int, capacityInFrames: Int)
 external fun stopWebAudio()
 external fun getAudioSampleRate(): Int
 
-external fun startWebAudioInput(deviceIdHash: Int): Int
+external fun startWebAudioInput(deviceIdHash: Int, capacityInFrames: Int): Int
 external fun stopWebAudioInput()
 external fun getInputFramesWritten(): Int
 external fun getInputFramesRead(): Int
@@ -57,13 +57,24 @@ external fun getWasmCurrentOutputDeviceName(): JsString
 @JsFun("() => window.getWasmCurrentInputDeviceName()")
 external fun getWasmCurrentInputDeviceName(): JsString
 
+// Audio is usually rendered on the main thread, which can be busy with the UI for 50 msec or more.
+private const val DEFAULT_OUTPUT_CAPACITY = 4096
+// If the main thread is busy then the input fills as fast as the output drains, so allow extra room.
+private const val DEFAULT_INPUT_CAPACITY = 2 * DEFAULT_OUTPUT_CAPACITY
+private const val MIN_CAPACITY = 256
+private const val MAX_CAPACITY = 65536
+
+/** The FIFOs use a bit mask to wrap the index so the capacity must be a power of two. */
+private fun AudioConfig.webCapacity(defaultFrames: Int): Int =
+    roundUpToPowerOfTwo(capacityOrDefault(defaultFrames), MIN_CAPACITY, MAX_CAPACITY)
+
 internal actual fun instantiateAudioOutputBridge(config: AudioConfig): AudioOutputBridge {
     return WasmAudioOutputBridge(config)
 }
 
 internal class WasmAudioOutputBridge(private val config: AudioConfig) : AudioOutputBridge {
     override fun open(): AudioResult {
-        startWebAudio(config.deviceId)
+        startWebAudio(config.deviceId, config.webCapacity(DEFAULT_OUTPUT_CAPACITY))
         return AudioResult.OK
     }
 
@@ -210,7 +221,7 @@ internal actual fun getInputDevicesFlow(): kotlinx.coroutines.flow.Flow<List<Aud
 
 internal class WasmAudioInputBridge(private val config: AudioConfig) : AudioInputBridge {
     override fun open(): AudioResult {
-        val result = startWebAudioInput(config.deviceId)
+        val result = startWebAudioInput(config.deviceId, config.webCapacity(DEFAULT_INPUT_CAPACITY))
         return if (result == 0) AudioResult.OK else AudioResult.ERROR_UNAVAILABLE
     }
 

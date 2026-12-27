@@ -48,7 +48,8 @@ class AudioConfig internal constructor(
     val sampleRate: Int,
     val channels: Int,
     val framesPerBuffer: Int,
-    val deviceId: Int
+    val deviceId: Int,
+    val bufferCapacityInFrames: Int
 ) {
     class Builder {
         var sampleRate: Int = 44100
@@ -56,10 +57,34 @@ class AudioConfig internal constructor(
         var framesPerBuffer: Int = 256
         var deviceId: Int = -1
 
+        /**
+         * Requested size of the native buffer. Zero, or less, means use the default for the platform.
+         *
+         * A larger output buffer prevents glitches when the audio task is late, but it adds latency.
+         * An input buffer should be at least as large as the output buffer. That does not add latency
+         * if the input is read as soon as it arrives.
+         *
+         * The actual size may be different. On the web it is rounded up to a power of two.
+         * On Android it will not be less than the default.
+         * After calling open(), call [AudioBridge.getBufferCapacityInFrames] to get the actual size.
+         */
+        var bufferCapacityInFrames: Int = 0
+
         internal fun build(): AudioConfig {
-            return AudioConfig(sampleRate, channels, framesPerBuffer, deviceId)
+            return AudioConfig(sampleRate, channels, framesPerBuffer, deviceId, bufferCapacityInFrames)
         }
     }
+
+    /** The requested capacity, or [defaultFrames] if none was requested. */
+    internal fun capacityOrDefault(defaultFrames: Int): Int =
+        if (bufferCapacityInFrames > 0) bufferCapacityInFrames else defaultFrames
+}
+
+/** Both [min] and [max] must be powers of two. */
+internal fun roundUpToPowerOfTwo(frames: Int, min: Int, max: Int): Int {
+    var result = min
+    while (result < frames && result < max) result *= 2
+    return result
 }
 
 interface AudioBridge {
@@ -100,7 +125,8 @@ interface AudioBridge {
     fun getCurrentDeviceName(): String
 
     /**
-     * Get the size of the native buffer.
+     * Get the actual size of the native buffer.
+     * This may be different from the requested [AudioConfig.bufferCapacityInFrames].
      * This is valid after calling open().
      * @return size in frames, or UNKNOWN.
      */

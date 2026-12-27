@@ -82,6 +82,7 @@ private fun formatCount(count: Int): String =
 fun FullDuplexDemo(
     selectedInputId: Int,
     selectedOutputId: Int,
+    outputCapacity: Int,
     isEnabled: Boolean,
     onStateChanged: (isRunning: Boolean) -> Unit
 ) {
@@ -102,6 +103,8 @@ fun FullDuplexDemo(
     var averageInputLevel by remember { mutableStateOf(0.0f) }
     var activeInputDeviceName by remember { mutableStateOf("None") }
     var activeOutputDeviceName by remember { mutableStateOf("None") }
+    var activeInputCapacity by remember { mutableStateOf(0) }
+    var activeOutputCapacity by remember { mutableStateOf(0) }
 
     LaunchedEffect(stream) {
         val activeStream = stream
@@ -115,6 +118,8 @@ fun FullDuplexDemo(
                 // On some platforms the names are not known until the streams are running.
                 activeInputDeviceName = activeStream.inputBridge?.getCurrentDeviceName() ?: "None"
                 activeOutputDeviceName = activeStream.outputBridge.getCurrentDeviceName()
+                activeInputCapacity = activeStream.inputBridge?.getBufferCapacityInFrames() ?: 0
+                activeOutputCapacity = activeStream.outputBridge.getBufferCapacityInFrames()
             }
             streamState = newState
             statistics = activeStream.statistics
@@ -140,11 +145,14 @@ fun FullDuplexDemo(
             framesPerBuffer = optimalFramesPerBuffer
             channels = 1
             deviceId = selectedInputId
+            // Allow extra room because the input fills while the output drains.
+            bufferCapacityInFrames = outputCapacity * 2
         }
         val outputBridge = AudioOutputBridge.create {
             sampleRate = optimalSampleRate
             framesPerBuffer = optimalFramesPerBuffer
             deviceId = selectedOutputId
+            bufferCapacityInFrames = outputCapacity
         }
 
         val inputResult = inputBridge.open()
@@ -223,6 +231,8 @@ fun FullDuplexDemo(
             Text("Status: $status $message")
             if (streamState == FullDuplexStream.State.RUNNING) {
                 Text("Active: $activeInputDeviceName => $activeOutputDeviceName")
+                Text("Capacity: input = ${formatCount(activeInputCapacity)}" +
+                        ", output = ${formatCount(activeOutputCapacity)}")
             }
 
             statistics?.let { stats ->

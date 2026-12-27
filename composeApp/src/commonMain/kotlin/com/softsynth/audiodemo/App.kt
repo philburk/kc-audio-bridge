@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,6 +38,11 @@ import androidx.compose.material3.DropdownMenuItem
 import com.softsynth.audiobridge.AudioInputBridge
 import com.softsynth.audiobridge.AudioDeviceManager
 
+/** Zero means use the default for the platform. 3000 is there to show how the web rounds it up. */
+private val CAPACITY_CHOICES = listOf(0, 512, 1024, 2048, 3000, 4096, 8192)
+
+private fun formatCapacity(frames: Int): String = if (frames == 0) "Default" else "$frames frames"
+
 @Composable
 fun App() {
     val audioInputSupported = remember { AudioInputBridge.isSupported() }
@@ -48,6 +55,8 @@ fun App() {
 
     var outputMenuExpanded by remember { mutableStateOf(false) }
     var inputMenuExpanded by remember { mutableStateOf(false) }
+    var outputCapacity by remember { mutableStateOf(0) }
+    var capacityMenuExpanded by remember { mutableStateOf(false) }
 
     // Global run states to coordinate UI interaction across demos
     var isSineWaveRunning by remember { mutableStateOf(false) }
@@ -55,7 +64,7 @@ fun App() {
     var isDuplexRunning by remember { mutableStateOf(false) }
     val isAnyRunning = isSineWaveRunning || isRecordPlayRunning || isDuplexRunning
 
-    Column {
+    Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
         Text("Test AudioBridge on platform ${getPlatform().name}")
 
         Spacer(modifier = Modifier.height(16.dp))
@@ -172,11 +181,37 @@ fun App() {
             }
         }
 
+        // Used by the sine wave and full duplex demos.
+        Text("Output Buffer Capacity:")
+        Box {
+            Button(
+                onClick = { capacityMenuExpanded = true },
+                enabled = !isAnyRunning
+            ) {
+                Text(formatCapacity(outputCapacity))
+            }
+            DropdownMenu(
+                expanded = capacityMenuExpanded,
+                onDismissRequest = { capacityMenuExpanded = false }
+            ) {
+                CAPACITY_CHOICES.forEach { capacity ->
+                    DropdownMenuItem(
+                        text = { Text(formatCapacity(capacity)) },
+                        onClick = {
+                            outputCapacity = capacity
+                            capacityMenuExpanded = false
+                        }
+                    )
+                }
+            }
+        }
+
         Spacer(modifier = Modifier.height(24.dp))
 
         // 1. Sine Wave Tone Output Demo Component
         SineWaveDemo(
             selectedOutputId = selectedOutputId,
+            outputCapacity = outputCapacity,
             isEnabled = !isAnyRunning || isSineWaveRunning,
             onPlayingChanged = { isSineWaveRunning = it }
         )
@@ -197,6 +232,7 @@ fun App() {
         FullDuplexDemo(
             selectedInputId = selectedInputId,
             selectedOutputId = selectedOutputId,
+            outputCapacity = outputCapacity,
             isEnabled = !isAnyRunning || isDuplexRunning,
             onStateChanged = { isDuplexRunning = it }
         )

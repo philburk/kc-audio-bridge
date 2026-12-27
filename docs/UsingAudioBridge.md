@@ -55,6 +55,33 @@ val job = GlobalScope.launch(Dispatchers.Default) {
 }
 ```
 
+## Choosing the Buffer Capacity
+
+If your audio glitches when the app is busy then ask for a larger buffer.
+This is most useful on the web, where the UI and the synthesizer often share one thread.
+A larger buffer adds latency, so it is best for apps that just play, and not for live performance.
+
+```kotlin
+val audioOutputBridge = AudioOutputBridge.create {
+    bufferCapacityInFrames = 8192 // 171 msec at 48000 Hz
+}
+audioOutputBridge.open()
+val actualCapacity = audioOutputBridge.getBufferCapacityInFrames()
+```
+
+If you do not set `bufferCapacityInFrames`, or set it to zero, then you will get the default.
+
+| Platform | Default output | Default input | If you request a size |
+|---|---|---|---|
+| Web | 4096 | 8192 | rounded up to a power of two between 256 and 65536 |
+| Desktop | 1024 | 2048 | used by Java Sound, which may adjust it |
+| Android | minimum for the device | twice the minimum | raised to the default if it is smaller |
+| iOS | not implemented | not implemented | ignored |
+
+Call `audioOutputBridge.getXRunCount()` to find out how many times the buffer ran empty.
+
+## Cleaning Up
+
 When you are done, cleanup.
 ```kotlin
 audioOutputBridge.stop()
