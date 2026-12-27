@@ -27,6 +27,7 @@ enum class AudioResult(val code: Int) {
     ERROR_UNAVAILABLE(-101),
     ERROR_INVALID_STATE(-102),
     ERROR_INTERNAL(-103),
+    ERROR_TIMEOUT(-104),
 }
 
 enum class AudioPermissionState {
@@ -97,6 +98,51 @@ interface AudioBridge {
      * This is valid after calling open().
      */
     fun getCurrentDeviceName(): String
+
+    /**
+     * Get the size of the native buffer.
+     * This is valid after calling open().
+     * @return size in frames, or UNKNOWN.
+     */
+    fun getBufferCapacityInFrames(): Int = UNKNOWN
+
+    /**
+     * Get the number of frames currently in the native buffer.
+     *
+     * For output, these are frames that were written but not yet played.
+     * It may be negative if the hardware kept playing past the last frame written.
+     * The size is then how many frames late the writer is.
+     * So compare the result with UNKNOWN. Do not just check for a negative number.
+     *
+     * For input, these are frames that were captured but not yet read.
+     *
+     * This is exact on the web and is as reported by Java Sound on desktop.
+     * For Android input it is an estimate based on timestamps. It includes frames that are still on
+     * their way from the microphone, so it may be higher than the number that can be read now.
+     *
+     * Call this from the thread that reads or writes the stream.
+     * @return number of frames, or UNKNOWN.
+     */
+    fun getBufferedFrames(): Int = UNKNOWN
+
+    /**
+     * Get the number of times that the output ran empty, or that the input overflowed.
+     * The count never goes down while the stream is open.
+     * To count the glitches in a period of time, subtract the count at the beginning of the period.
+     *
+     * This is exact on the web and for Android output. For desktop, and for Android input,
+     * it is an estimate based on finding the buffer completely empty or full.
+     * @return number of underruns or overruns, or UNKNOWN.
+     */
+    fun getXRunCount(): Int = UNKNOWN
+
+    companion object {
+        /**
+         * Returned by queries that are not supported by a platform.
+         * This is not -1 because that could be a real value for getBufferedFrames().
+         */
+        const val UNKNOWN: Int = Int.MIN_VALUE
+    }
 }
 
 interface AudioOutputBridge : AudioBridge {

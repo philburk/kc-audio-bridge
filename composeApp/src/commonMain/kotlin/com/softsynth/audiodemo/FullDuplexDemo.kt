@@ -25,7 +25,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,24 +33,50 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.softsynth.audiobridge.AudioBridge
 import com.softsynth.audiobridge.AudioDeviceManager
 import com.softsynth.audiobridge.AudioInputBridge
 import com.softsynth.audiobridge.AudioOutputBridge
 import com.softsynth.audiobridge.AudioPermissionState
 import com.softsynth.audiobridge.AudioResult
-import com.softsynth.audiobridge.writeSuspending
+import com.softsynth.audiobridge.FullDuplexStream
+import com.softsynth.audiobridge.Statistics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlin.math.min
+import kotlinx.coroutines.withContext
+import kotlin.concurrent.Volatile
+import kotlin.math.abs
 
-enum class DuplexMode {
-    IDLE,
-    PREPARING,
-    STABLE
+private const val GLITCH_MSEC = 100
+private const val POLL_MSEC = 100L
+
+/** Copy a mono input to a stereo output. The fields are shared with the UI thread. */
+private class LoopbackProcessor : FullDuplexStream.Processor {
+    @Volatile var gain = 0.0f
+    @Volatile var averageLevel = 0.0f
+    @Volatile var isGlitchRequested = false
+
+    override suspend fun process(input: FloatArray, output: FloatArray, numFrames: Int) {
+        if (isGlitchRequested) {
+            isGlitchRequested = false
+            delay(GLITCH_MSEC.toLong()) // Pretend that the audio task was too slow.
+        }
+        val currentGain = gain
+        var sum = 0.0f
+        for (i in 0 until numFrames) {
+            val sample = input[i]
+            sum += abs(sample)
+            output[i * 2] = sample * currentGain
+            output[i * 2 + 1] = sample * currentGain
+        }
+        averageLevel = sum / numFrames
+    }
 }
+
+private fun formatCount(count: Int): String =
+    if (count == AudioBridge.UNKNOWN) "unknown" else count.toString()
 
 @Composable
 fun FullDuplexDemo(
@@ -63,208 +89,99 @@ fun FullDuplexDemo(
     val context = getPlatformContext()
     val audioInputSupported = remember { AudioInputBridge.isSupported() }
 
-    var duplexMode by remember { mutableStateOf(DuplexMode.IDLE) }
     var loopGain by remember { mutableStateOf(0.1f) }
-
-    var framesReadCount by remember { mutableStateOf(0L) }
-    var framesWrittenCount by remember { mutableStateOf(0L) }
-    var permissionStatusMessage by remember { mutableStateOf("") }
-    var preparingLoopsCount by remember { mutableStateOf(0) }
-
-    var activeInputDeviceName by remember { mutableStateOf("None") }
-    var activeOutputDeviceName by remember { mutableStateOf("None") }
-    var averageInputLevel by remember { mutableStateOf(0.0f) }
-    var lastFramesReadPreparing by remember { mutableStateOf(0) }
+    val processor = remember { LoopbackProcessor().apply { gain = loopGain } }
 
     var duplexJob by remember { mutableStateOf<Job?>(null) }
+    var stream by remember { mutableStateOf<FullDuplexStream?>(null) }
+    var message by remember { mutableStateOf("") }
 
-    fun stopDuplex() {
-        duplexJob?.cancel()
-        duplexJob = null
-        duplexMode = DuplexMode.IDLE
-        activeInputDeviceName = "None"
-        activeOutputDeviceName = "None"
-        averageInputLevel = 0.0f
-        onStateChanged(false)
-    }
+    // These are polled while the stream is running, and keep their last values after it stops.
+    var streamState by remember { mutableStateOf(FullDuplexStream.State.STOPPED) }
+    var statistics by remember { mutableStateOf<Statistics?>(null) }
+    var averageInputLevel by remember { mutableStateOf(0.0f) }
+    var activeInputDeviceName by remember { mutableStateOf("None") }
+    var activeOutputDeviceName by remember { mutableStateOf("None") }
 
-    fun startDuplex() {
-        scope.launch {
-            permissionStatusMessage = ""
-            var state = AudioInputBridge.getPermissionState(context)
-            if (state != AudioPermissionState.GRANTED) {
-                permissionStatusMessage = "Requesting permission..."
-                state = AudioInputBridge.requestPermission(context)
-                if (state != AudioPermissionState.GRANTED) {
-                    permissionStatusMessage = "Permission denied."
-                    return@launch
-                }
-                permissionStatusMessage = "Permission now granted."
-            } else {
-                permissionStatusMessage = "Permission already granted."
+    LaunchedEffect(stream) {
+        val activeStream = stream
+        if (activeStream == null) {
+            streamState = FullDuplexStream.State.STOPPED
+            return@LaunchedEffect
+        }
+        while (true) {
+            val newState = activeStream.state
+            if (newState == FullDuplexStream.State.RUNNING && streamState != newState) {
+                // On some platforms the names are not known until the streams are running.
+                activeInputDeviceName = activeStream.inputBridge?.getCurrentDeviceName() ?: "None"
+                activeOutputDeviceName = activeStream.outputBridge.getCurrentDeviceName()
             }
-
-            stopDuplex()
-            duplexMode = DuplexMode.PREPARING
-            framesReadCount = 0L
-            framesWrittenCount = 0L
-            preparingLoopsCount = 0
-            averageInputLevel = 0.0f
-            onStateChanged(true)
-
-            val optimalSampleRate = AudioDeviceManager.getOptimalSampleRate()
-            val optimalFramesPerBuffer = AudioDeviceManager.getOptimalFramesPerBuffer()
-
-            val inputBridge = AudioInputBridge.create {
-                sampleRate = optimalSampleRate
-                framesPerBuffer = optimalFramesPerBuffer
-                channels = 1
-                deviceId = selectedInputId
-            }
-            val outputBridge = AudioOutputBridge.create {
-                sampleRate = optimalSampleRate
-                framesPerBuffer = optimalFramesPerBuffer
-                deviceId = selectedOutputId
-            }
-
-            duplexJob = scope.launch(Dispatchers.Default) {
-                val inputOpen = inputBridge.open()
-                if (inputOpen != AudioResult.OK) {
-                    println("Duplex: Failed to open input: $inputOpen")
-                    stopDuplex()
-                    return@launch
-                }
-
-                val outputOpen = outputBridge.open()
-                if (outputOpen != AudioResult.OK) {
-                    println("Duplex: Failed to open output: $outputOpen")
-                    inputBridge.close()
-                    stopDuplex()
-                    return@launch
-                }
-
-                val inputStart = inputBridge.start()
-                if (inputStart != AudioResult.OK) {
-                    println("Duplex: Failed to start input: $inputStart")
-                    inputBridge.close()
-                    outputBridge.close()
-                    stopDuplex()
-                    return@launch
-                }
-
-                val outputStart = outputBridge.start()
-                if (outputStart != AudioResult.OK) {
-                    println("Duplex: Failed to start output: $outputStart")
-                    inputBridge.stop()
-                    inputBridge.close()
-                    outputBridge.close()
-                    stopDuplex()
-                    return@launch
-                }
-
-                activeInputDeviceName = inputBridge.getCurrentDeviceName()
-                activeOutputDeviceName = outputBridge.getCurrentDeviceName()
-
-                val burstSize = outputBridge.getFramesPerBurst()
-                val tempInputBuffer = FloatArray(burstSize * 4) // extra buffer headroom
-                val tempOutputBuffer = FloatArray(burstSize * 2) // stereo interleaved
-
-                val STABLE_LOOPS_REQUIRED = 8
-                var stableLoopsConsecutive = 0
-
-                try {
-                    while (isActive) {
-                        if (duplexMode == DuplexMode.PREPARING) {
-                            // 1. Query all available input data asynchronously (non-blocking) and count it
-                            var totalReadThisLoop = 0
-                            while (isActive) {
-                                val remainingSpace = tempInputBuffer.size - totalReadThisLoop
-                                if (remainingSpace <= 0) break
-                                val read = inputBridge.read(tempInputBuffer, totalReadThisLoop, min(burstSize, remainingSpace))
-                                if (read <= 0) break
-                                totalReadThisLoop += read
-                            }
-
-                            framesReadCount += totalReadThisLoop
-                            lastFramesReadPreparing = totalReadThisLoop
-
-                            // Calculate input level for level monitor
-                            var sum = 0.0f
-                            for (i in 0 until totalReadThisLoop) {
-                                sum += kotlin.math.abs(tempInputBuffer[i])
-                            }
-                            averageInputLevel = if (totalReadThisLoop > 0) sum / totalReadThisLoop else 0.0f
-
-                            // Discard input and write silence to output
-                            tempOutputBuffer.fill(0.0f)
-                            
-                            // Check if the input rate matches or falls below the output burst size (with 25% tolerance for OS jitter)
-                            val limit = burstSize * 5 / 4
-                            if (totalReadThisLoop <= limit) {
-                                stableLoopsConsecutive++
-                                preparingLoopsCount = stableLoopsConsecutive
-                                println("Duplex preparing: read $totalReadThisLoop <= limit $limit. Stable loops: $stableLoopsConsecutive / $STABLE_LOOPS_REQUIRED")
-                                if (stableLoopsConsecutive >= STABLE_LOOPS_REQUIRED) {
-                                    duplexMode = DuplexMode.STABLE
-                                    println("Duplex transitioned to STABLE mode.")
-                                }
-                            } else {
-                                println("Duplex preparing backlog draining: read $totalReadThisLoop > limit $limit. Resetting stable loops count.")
-                                stableLoopsConsecutive = 0
-                                preparingLoopsCount = 0
-                            }
-
-                            // Suspend-write silence
-                            val written = outputBridge.writeSuspending(tempOutputBuffer, 0, burstSize, timeoutMillis = 1000L)
-                            if (written < 0) break
-                            framesWrittenCount += written
-                        } else {
-                            // STABLE Mode
-                            // Read asynchronously from input directly into output buffer, up to output burst size.
-                            // Since input is mono and output is stereo, we read to tempInputBuffer and interleave.
-                            val readCount = inputBridge.read(tempInputBuffer, 0, burstSize)
-                            framesReadCount += readCount
-
-                            // Calculate input level for level monitor
-                            var sum = 0.0f
-                            for (i in 0 until readCount) {
-                                sum += kotlin.math.abs(tempInputBuffer[i])
-                            }
-                            averageInputLevel = if (readCount > 0) sum / readCount else 0.0f
-
-                            val currentGain = loopGain
-                            for (i in 0 until readCount) {
-                                val sample = tempInputBuffer[i] * currentGain
-                                tempOutputBuffer[i * 2] = sample
-                                tempOutputBuffer[i * 2 + 1] = sample
-                            }
-
-                            // Fill remaining part with zeros
-                            for (i in readCount until burstSize) {
-                                tempOutputBuffer[i * 2] = 0.0f
-                                tempOutputBuffer[i * 2 + 1] = 0.0f
-                            }
-
-                            // Write to output using writeSuspending
-                            val written = outputBridge.writeSuspending(tempOutputBuffer, 0, burstSize, timeoutMillis = 1000L)
-                            if (written < 0) break
-                            framesWrittenCount += written
-                        }
-                    }
-                } finally {
-                    inputBridge.stop()
-                    inputBridge.close()
-                    outputBridge.stop()
-                    outputBridge.close()
-                    stopDuplex()
-                }
-            }
+            streamState = newState
+            statistics = activeStream.statistics
+            averageInputLevel = processor.averageLevel
+            delay(POLL_MSEC)
         }
     }
 
-    DisposableEffect(Unit) {
-        onDispose {
-            duplexJob?.cancel()
+    suspend fun requestPermission(): Boolean {
+        if (AudioInputBridge.getPermissionState(context) == AudioPermissionState.GRANTED) return true
+        message = "Requesting permission..."
+        val isGranted = AudioInputBridge.requestPermission(context) == AudioPermissionState.GRANTED
+        message = if (isGranted) "" else "Permission denied."
+        return isGranted
+    }
+
+    /** Open the bridges and run until there is an error or this is cancelled. */
+    suspend fun runDuplex(): AudioResult {
+        val optimalSampleRate = AudioDeviceManager.getOptimalSampleRate()
+        val optimalFramesPerBuffer = AudioDeviceManager.getOptimalFramesPerBuffer()
+        val inputBridge = AudioInputBridge.create {
+            sampleRate = optimalSampleRate
+            framesPerBuffer = optimalFramesPerBuffer
+            channels = 1
+            deviceId = selectedInputId
+        }
+        val outputBridge = AudioOutputBridge.create {
+            sampleRate = optimalSampleRate
+            framesPerBuffer = optimalFramesPerBuffer
+            deviceId = selectedOutputId
+        }
+
+        val inputResult = inputBridge.open()
+        if (inputResult != AudioResult.OK) return inputResult
+        try {
+            val outputResult = outputBridge.open()
+            if (outputResult != AudioResult.OK) return outputResult
+            try {
+                val newStream = FullDuplexStream(inputBridge, outputBridge)
+                stream = newStream
+                return newStream.run(processor)
+            } finally {
+                outputBridge.close()
+            }
+        } finally {
+            inputBridge.close()
+        }
+    }
+
+    fun startDuplex() {
+        message = ""
+        statistics = null
+        processor.isGlitchRequested = false
+        processor.averageLevel = 0.0f
+        onStateChanged(true)
+        duplexJob = scope.launch {
+            try {
+                if (requestPermission()) {
+                    val result = withContext(Dispatchers.Default) { runDuplex() }
+                    message = "Stopped by $result"
+                }
+            } finally {
+                stream = null
+                duplexJob = null
+                averageInputLevel = 0.0f
+                onStateChanged(false)
+            }
         }
     }
 
@@ -280,41 +197,43 @@ fun FullDuplexDemo(
             Row {
                 Button(
                     onClick = { startDuplex() },
-                    enabled = isEnabled && duplexMode == DuplexMode.IDLE
+                    enabled = isEnabled && duplexJob == null
                 ) {
                     Text("START DUPLEX")
                 }
 
                 Button(
-                    onClick = { stopDuplex() },
-                    enabled = duplexMode != DuplexMode.IDLE
+                    onClick = { duplexJob?.cancel() },
+                    enabled = duplexJob != null
                 ) {
                     Text("STOP")
+                }
+
+                Button(
+                    onClick = { processor.isGlitchRequested = true },
+                    enabled = streamState == FullDuplexStream.State.RUNNING
+                ) {
+                    Text("GLITCH $GLITCH_MSEC msec")
                 }
             }
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            when (duplexMode) {
-                DuplexMode.PREPARING -> {
-                    Text("Status: Preparing... ($preparingLoopsCount / 8 stable loops)")
-                    Text("Last Frames Read (Preparing): $lastFramesReadPreparing")
-                }
-                DuplexMode.STABLE -> {
-                    Text("Status: Stable")
-                }
-                DuplexMode.IDLE -> {
-                    Text("Status: Idle")
-                }
+            val status = if (duplexJob != null && stream == null) "OPENING" else streamState.toString()
+            Text("Status: $status $message")
+            if (streamState == FullDuplexStream.State.RUNNING) {
+                Text("Active: $activeInputDeviceName => $activeOutputDeviceName")
             }
 
-            if (duplexMode != DuplexMode.IDLE) {
-                Text("Active Input: $activeInputDeviceName")
-                Text("Active Output: $activeOutputDeviceName")
+            statistics?.let { stats ->
+                Text("Frames: read = ${stats.framesRead}, written = ${stats.framesWritten}")
+                Text("Buffered: input = ${formatCount(stats.inputBufferedFrames)}" +
+                        ", output = ${formatCount(stats.outputBufferedFrames)}")
+                Text("XRuns: input = ${formatCount(stats.inputXRuns)}" +
+                        ", output = ${formatCount(stats.outputXRuns)}")
+                Text("Input frames: missing = ${stats.inputFramesMissing}" +
+                        ", trimmed = ${stats.inputFramesTrimmed}")
             }
-
-            Text("Frames Read: $framesReadCount")
-            Text("Frames Written: $framesWrittenCount")
             val roundedLevel = ((averageInputLevel * 1000).toInt() / 1000.0f)
             Text("Average Input Level: $roundedLevel")
 
@@ -326,14 +245,13 @@ fun FullDuplexDemo(
                 Text("Loop Gain: $roundedGain", modifier = Modifier.width(120.dp))
                 Slider(
                     value = loopGain,
-                    onValueChange = { loopGain = it },
+                    onValueChange = {
+                        loopGain = it
+                        processor.gain = it
+                    },
                     valueRange = 0.0f..2.0f,
                     modifier = Modifier.weight(1.0f)
                 )
-            }
-
-            if (permissionStatusMessage.isNotEmpty()) {
-                Text("Permission: $permissionStatusMessage")
             }
         }
     }

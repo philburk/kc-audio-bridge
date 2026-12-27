@@ -17,6 +17,7 @@ To try a simple demo on the web, visit: https://transjam.com/kc-audio-bridge/
 * [How to Use AudioBridge in your app](docs/UsingAudioBridge.md)
 * [How to Deploy your App on the Web](docs/HowToDeployOnWeb.md)
 * [How to Use Audio Input in your app](docs/UsingAudioInputBridge.md)
+* [How to Use FullDuplexStream for Input and Output Together](docs/UsingFullDuplexStream.md)
 * [How to Query and Route Audio Devices](docs/AudioDeviceQuery.md)
 * [How to Deploy to Maven Central](docs/HowToDeployToMavenCentral.md)
 

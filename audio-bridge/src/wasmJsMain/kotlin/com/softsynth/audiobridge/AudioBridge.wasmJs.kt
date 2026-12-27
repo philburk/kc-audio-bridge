@@ -29,6 +29,7 @@ external fun getOutputFramesWritten(): Int
 external fun getOutputFramesRead(): Int
 external fun getOutputFramesPerBurst(): Int
 external fun getOutputCapacityInFrames(): Int
+external fun getOutputXRunCount(): Int
 external fun setOutputFramesWritten(value: Int)
 external fun startWebAudio(deviceIdHash: Int)
 external fun stopWebAudio()
@@ -40,6 +41,7 @@ external fun getInputFramesWritten(): Int
 external fun getInputFramesRead(): Int
 external fun getInputFramesPerBurst(): Int
 external fun getInputCapacityInFrames(): Int
+external fun getInputXRunCount(): Int
 external fun setInputFramesRead(value: Int)
 external fun getAudioInputSample(framesRead: Int, channel: Int): Float
 
@@ -112,6 +114,18 @@ internal class WasmAudioOutputBridge(private val config: AudioConfig) : AudioOut
 
     override fun getCurrentDeviceName(): String {
         return getWasmCurrentOutputDeviceName().toString()
+    }
+
+    override fun getBufferCapacityInFrames(): Int {
+        return getOutputCapacityInFrames()
+    }
+
+    override fun getBufferedFrames(): Int {
+        return getOutputFramesWritten() - getOutputFramesRead()
+    }
+
+    override fun getXRunCount(): Int {
+        return getOutputXRunCount()
     }
 }
 
@@ -226,6 +240,18 @@ internal class WasmAudioInputBridge(private val config: AudioConfig) : AudioInpu
 
     override fun getCurrentDeviceName(): String {
         return getWasmCurrentInputDeviceName().toString()
+    }
+
+    override fun getBufferCapacityInFrames(): Int {
+        return getInputCapacityInFrames()
+    }
+
+    override fun getBufferedFrames(): Int {
+        return getInputFramesWritten() - getInputFramesRead()
+    }
+
+    override fun getXRunCount(): Int {
+        return getInputXRunCount()
     }
 
     override fun read(buffer: FloatArray, offsetFrames: Int, numFrames: Int): Int {

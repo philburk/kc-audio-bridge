@@ -41,8 +41,12 @@ internal class JavaSoundOutputBridge(private val config: AudioConfig) : AudioOut
     private var mByteBuffer: ByteArray? = null
     private val mAudioFramesPerJavaBuffer = 1024
     private var mDeviceName = "Default Output"
+    private var mHasWritten = false
+    private var mXRunCount = 0
 
     override fun open(): AudioResult {
+        mHasWritten = false
+        mXRunCount = 0
         val bytesPerFrame = mChannelCount * 2 // 16 bit
         val bufferSize = mAudioFramesPerJavaBuffer * bytesPerFrame
         mByteBuffer = ByteArray(bufferSize)
@@ -109,13 +113,35 @@ internal class JavaSoundOutputBridge(private val config: AudioConfig) : AudioOut
             byteBuffer[byteIndex++] = clippedSample.toByte()
             byteBuffer[byteIndex++] = (clippedSample shr 8).toByte()
         }
+        // Java Sound does not report underruns so check whether the line has run out of data.
+        if (mHasWritten && getBufferedFrames() == 0) {
+            mXRunCount++
+        }
         val bytesWritten = mLine!!.write(byteBuffer, 0, byteIndex)
+        if (bytesWritten > 0) {
+            mHasWritten = true
+        }
         return bytesWritten / (mChannelCount * 2)
+    }
+
+    override fun getBufferCapacityInFrames(): Int {
+        val line = mLine ?: return AudioBridge.UNKNOWN
+        return line.bufferSize / (mChannelCount * 2)
+    }
+
+    override fun getBufferedFrames(): Int {
+        val line = mLine ?: return AudioBridge.UNKNOWN
+        return (line.bufferSize - line.available()) / (mChannelCount * 2)
+    }
+
+    override fun getXRunCount(): Int {
+        return mXRunCount
     }
 
     override fun stop() {
         mLine?.drain()
         mLine?.stop()
+        mHasWritten = false // The line is now empty but that is not an underrun.
     }
 
     override fun close() {
@@ -350,10 +376,14 @@ internal class JavaSoundInputBridge(private val config: AudioConfig) : AudioInpu
     private val mChannelCount = config.channels
     private var mFormat: AudioFormat? = null
     private var mByteBuffer: ByteArray? = null
-    private val mAudioFramesPerJavaBuffer = 1024
+    // This is larger than the output because the input can arrive in bursts of 512 frames. A buffer of
+    // only two bursts is often full just before a normal read, and then any delay would lose data.
+    private val mAudioFramesPerJavaBuffer = 2048
     private var mDeviceName = "Default Input"
+    private var mXRunCount = 0
 
     override fun open(): AudioResult {
+        mXRunCount = 0
         val bytesPerFrame = mChannelCount * 2 // 16 bit
         val bufferSize = mAudioFramesPerJavaBuffer * bytesPerFrame
         mByteBuffer = ByteArray(bufferSize)
@@ -401,6 +431,10 @@ internal class JavaSoundInputBridge(private val config: AudioConfig) : AudioInpu
         }
         val bytesPerFrame = mChannelCount * 2
         val availableBytes = line.available()
+        // Java Sound does not report overruns. If the line is full then it has probably lost data.
+        if (availableBytes >= line.bufferSize) {
+            mXRunCount++
+        }
         val availableFrames = availableBytes / bytesPerFrame
         var framesToRead = minOf(numFrames, availableFrames)
         if (framesToRead <= 0) {
@@ -430,6 +464,20 @@ internal class JavaSoundInputBridge(private val config: AudioConfig) : AudioInpu
         }
 
         return samplesRead / mChannelCount
+    }
+
+    override fun getBufferCapacityInFrames(): Int {
+        val line = mLine ?: return AudioBridge.UNKNOWN
+        return line.bufferSize / (mChannelCount * 2)
+    }
+
+    override fun getBufferedFrames(): Int {
+        val line = mLine ?: return AudioBridge.UNKNOWN
+        return line.available() / (mChannelCount * 2)
+    }
+
+    override fun getXRunCount(): Int {
+        return mXRunCount
     }
 
     override fun stop() {

@@ -34,7 +34,8 @@ const INDEX_FRAMES_WRITTEN = 0;
 const INDEX_FRAMES_READ = 1;
 const INDEX_CAPACITY = 2;
 const INDEX_FRAMES_UNDERFLOWED = 3;
-const NUM_FIFO_INTS = 4;
+const INDEX_XRUN_COUNT = 4;
+const NUM_FIFO_INTS = 5;
 
 // Active Output Shared arrays
 let activeFloatSharedBuffer = null;
@@ -116,6 +117,10 @@ function getOutputFramesWritten() {
 
 function getOutputFramesRead() {
     return activeSharedIntArray ? Atomics.load(activeSharedIntArray, INDEX_FRAMES_READ) : 0;
+}
+
+function getOutputXRunCount() {
+    return activeSharedIntArray ? Atomics.load(activeSharedIntArray, INDEX_XRUN_COUNT) : 0;
 }
 
 function setOutputFramesWritten(framesWritten) {
@@ -275,6 +280,10 @@ function getInputFramesWritten() {
 
 function getInputFramesRead() {
     return activeInputSharedIntArray ? Atomics.load(activeInputSharedIntArray, INDEX_FRAMES_READ) : 0;
+}
+
+function getInputXRunCount() {
+    return activeInputSharedIntArray ? Atomics.load(activeInputSharedIntArray, INDEX_XRUN_COUNT) : 0;
 }
 
 function setInputFramesRead(framesRead) {
@@ -458,6 +467,7 @@ window.getInputFramesPerBurst = getInputFramesPerBurst;
 window.getInputCapacityInFrames = getInputCapacityInFrames;
 window.getInputFramesWritten = getInputFramesWritten;
 window.getInputFramesRead = getInputFramesRead;
+window.getInputXRunCount = getInputXRunCount;
 window.setInputFramesRead = setInputFramesRead;
 window.getAudioInputSample = getAudioInputSample;
 window.getWasmAudioPermissionState = getWasmAudioPermissionState;
@@ -470,6 +480,7 @@ window.getOutputFramesWritten = getOutputFramesWritten;
 window.getOutputFramesRead = getOutputFramesRead;
 window.getOutputFramesPerBurst = getOutputFramesPerBurst;
 window.getOutputCapacityInFrames = getOutputCapacityInFrames;
+window.getOutputXRunCount = getOutputXRunCount;
 window.setOutputFramesWritten = setOutputFramesWritten;
 window.getWasmCurrentOutputDeviceName = getWasmCurrentOutputDeviceName;
 window.getWasmCurrentInputDeviceName = getWasmCurrentInputDeviceName;

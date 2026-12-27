@@ -20,6 +20,7 @@ const INDEX_FRAMES_WRITTEN = 0;
 const INDEX_FRAMES_READ = 1;
 const INDEX_CAPACITY = 2;
 const INDEX_FRAMES_OVERFLOWED = 3;
+const INDEX_XRUN_COUNT = 4;
 
 class CustomInputStream extends AudioWorkletProcessor {
 
@@ -32,6 +33,7 @@ class CustomInputStream extends AudioWorkletProcessor {
     this.capacityInFrames = Atomics.load(this.sharedIntArray, INDEX_CAPACITY);
     this.capacityInSamples = this.capacityInFrames * this.channels;
     this.sampleMask = this.capacityInSamples - 1;
+    this.isOverflowing = false;
   }
 
   process(inputs, outputs, parameters) {
@@ -57,6 +59,13 @@ class CustomInputStream extends AudioWorkletProcessor {
     if (framesToWrite < framesPerBurst) {
        // Overflow!
        Atomics.add(this.sharedIntArray, INDEX_FRAMES_OVERFLOWED, framesPerBurst - framesToWrite);
+       // Count a long gap as one event.
+       if (!this.isOverflowing) {
+         this.isOverflowing = true;
+         Atomics.add(this.sharedIntArray, INDEX_XRUN_COUNT, 1);
+       }
+    } else {
+       this.isOverflowing = false;
     }
 
     // Write interleaved channel data into the shared float buffer

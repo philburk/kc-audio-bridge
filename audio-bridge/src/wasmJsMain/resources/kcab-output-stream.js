@@ -24,6 +24,7 @@ const INDEX_FRAMES_WRITTEN = 0;
 const INDEX_FRAMES_READ = 1;
 const INDEX_CAPACITY = 2;
 const INDEX_FRAMES_UNDERFLOWED = 3;
+const INDEX_XRUN_COUNT = 4;
 
 class CustomOutputStream extends AudioWorkletProcessor {
 
@@ -35,6 +36,7 @@ class CustomOutputStream extends AudioWorkletProcessor {
     this.capacityInFrames = Atomics.load(this.sharedIntArray, INDEX_CAPACITY);
     this.capacityInSamples = this.capacityInFrames * STEREO;
     this.sampleMask = this.capacityInSamples - 1;
+    this.isUnderflowing = false;
   }
 
   process(inputs, outputs, parameters) {
@@ -53,6 +55,13 @@ class CustomOutputStream extends AudioWorkletProcessor {
 
     if (framesMissing > 0) {
        Atomics.add(this.sharedIntArray, INDEX_FRAMES_UNDERFLOWED, framesMissing);
+       // Count a long gap as one event. Ignore the time before the first write.
+       if (!this.isUnderflowing && framesWritten !== 0) {
+         this.isUnderflowing = true;
+         Atomics.add(this.sharedIntArray, INDEX_XRUN_COUNT, 1);
+       }
+    } else {
+       this.isUnderflowing = false;
     }
 
     // Data in the float array is interleaved.

@@ -22,6 +22,7 @@ import android.media.AudioTrack
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioRecord
+import android.media.AudioTimestamp
 import android.media.MediaRecorder
 import androidx.core.content.ContextCompat
 import androidx.core.app.ActivityCompat
@@ -43,8 +44,11 @@ internal class AudioTrackOutputBridge(private val config: AudioConfig) : AudioOu
     private var mSampleRate = config.sampleRate
     private var mChannelCount = config.channels
     private var mAudioTrack: AudioTrack? = null
+    // This will wrap, but so does the playbackHeadPosition that it is compared with.
+    private var mFramesWritten = 0
 
     override fun open(): AudioResult {
+        mFramesWritten = 0
         val minBufferSize = AudioTrack.getMinBufferSize(
             mSampleRate,
             AudioFormat.CHANNEL_OUT_STEREO,
@@ -100,13 +104,30 @@ internal class AudioTrackOutputBridge(private val config: AudioConfig) : AudioOu
                 numFrames * mChannelCount,
                 AudioTrack.WRITE_BLOCKING
             ) ?: AudioTrack.ERROR_DEAD_OBJECT
-        return if (numFloatsOrError < 0) numFloatsOrError else
-                (numFloatsOrError / mChannelCount)
+        if (numFloatsOrError < 0) return numFloatsOrError
+        val framesWritten = numFloatsOrError / mChannelCount
+        mFramesWritten += framesWritten
+        return framesWritten
+    }
+
+    override fun getBufferCapacityInFrames(): Int {
+        // Use the size, not the capacity of the AudioTrack, because write() blocks at the size.
+        return mAudioTrack?.bufferSizeInFrames ?: AudioBridge.UNKNOWN
+    }
+
+    override fun getBufferedFrames(): Int {
+        val track = mAudioTrack ?: return AudioBridge.UNKNOWN
+        return mFramesWritten - track.playbackHeadPosition
+    }
+
+    override fun getXRunCount(): Int {
+        return mAudioTrack?.underrunCount ?: AudioBridge.UNKNOWN
     }
 
     override fun stop() {
         if (mAudioTrack?.playState == AudioTrack.PLAYSTATE_PLAYING) {
             mAudioTrack?.stop()
+            mFramesWritten = 0 // because stop() resets the playbackHeadPosition
         }
     }
 
@@ -151,8 +172,13 @@ internal class AudioRecordInputBridge(private val config: AudioConfig) : AudioIn
     private var mSampleRate = config.sampleRate
     private var mChannelCount = config.channels
     private var mAudioRecord: AudioRecord? = null
+    private val mTimestamp = AudioTimestamp()
+    private var mFramesRead = 0L // since recording started
+    private var mFramesLost = 0L // estimated, since recording started
+    private var mXRunCount = 0
 
     override fun open(): AudioResult {
+        mXRunCount = 0
         val channelMask = if (mChannelCount == 2) AudioFormat.CHANNEL_IN_STEREO else AudioFormat.CHANNEL_IN_MONO
         val minBufferSize = AudioRecord.getMinBufferSize(
             mSampleRate,
@@ -196,6 +222,11 @@ internal class AudioRecordInputBridge(private val config: AudioConfig) : AudioIn
 
     override fun start(): AudioResult {
         val record = mAudioRecord ?: return AudioResult.ERROR_INVALID_STATE
+        if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+            // The position in the timestamp also starts again from zero.
+            mFramesRead = 0L
+            mFramesLost = 0L
+        }
         try {
             record.startRecording()
         } catch (e: IllegalStateException) {
@@ -208,6 +239,7 @@ internal class AudioRecordInputBridge(private val config: AudioConfig) : AudioIn
 
     override fun read(buffer: FloatArray, offsetFrames: Int, numFrames: Int): Int {
         val record = mAudioRecord ?: return -1
+        checkForOverrun(record)
         val numSamplesToRead = numFrames * mChannelCount
         val readResult = record.read(
             buffer,
@@ -219,8 +251,44 @@ internal class AudioRecordInputBridge(private val config: AudioConfig) : AudioIn
         return if (readResult < 0) {
             -1
         } else {
-            readResult / mChannelCount
+            val framesRead = readResult / mChannelCount
+            mFramesRead += framesRead
+            framesRead
         }
+    }
+
+    /**
+     * Android has no query for input overruns. But if more frames have been captured than will fit
+     * in the buffer then some must have been lost. They will never be read,
+     * so remember how many there were. Otherwise the buffer would look full from now on.
+     */
+    private fun checkForOverrun(record: AudioRecord) {
+        val buffered = getBufferedFrames()
+        val excess = buffered - record.bufferSizeInFrames
+        if (buffered != AudioBridge.UNKNOWN && excess > 0) {
+            mFramesLost += excess
+            mXRunCount++
+        }
+    }
+
+    override fun getBufferCapacityInFrames(): Int {
+        return mAudioRecord?.bufferSizeInFrames ?: AudioBridge.UNKNOWN
+    }
+
+    override fun getBufferedFrames(): Int {
+        val record = mAudioRecord ?: return AudioBridge.UNKNOWN
+        // The timestamp is not available until recording has been running for a while.
+        if (record.getTimestamp(mTimestamp, AudioTimestamp.TIMEBASE_MONOTONIC) != AudioRecord.SUCCESS) {
+            return AudioBridge.UNKNOWN
+        }
+        // The timestamp is slightly old so estimate the position now.
+        val elapsedNanos = System.nanoTime() - mTimestamp.nanoTime
+        val framesCaptured = mTimestamp.framePosition + (elapsedNanos * mSampleRate / 1_000_000_000L)
+        return (framesCaptured - mFramesLost - mFramesRead).coerceAtLeast(0L).toInt()
+    }
+
+    override fun getXRunCount(): Int {
+        return mXRunCount
     }
 
     override fun stop() {
