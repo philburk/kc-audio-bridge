@@ -105,13 +105,14 @@ Follow these steps whenever you are releasing a new version of `kc-audio-bridge`
 
 ### Step 1: Bump Version & Check Metadata
 
-1. Open `audio-bridge/build.gradle.kts`.
-2. Update the `version` field (e.g., `version = "0.4.0"`):
+1. Open `audio-bridge/src/commonMain/kotlin/com/softsynth/audiobridge/AudioBridge.kt`.
+2. Update the numbers in the `AudioBridgeVersion` object. Gradle reads the version from there:
    ```kotlin
-   group = "com.softsynth"
-   version = "0.4.0"
+   private const val MAJOR = 0
+   private const val MINOR = 4
+   private const val REVISION = 0
    ```
-3. Verify that the POM metadata block (description, license, SCM, developer email) is up to date:
+3. Verify that the POM metadata block (description, license, SCM, developer email) in `audio-bridge/build.gradle.kts` is up to date:
    ```kotlin
    pom {
        name.set("kc-audio-bridge")

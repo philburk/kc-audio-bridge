@@ -12,7 +12,7 @@ plugins {
 }
 
 group = "com.softsynth"
-version = "0.4.1"
+version = rootProject.version // from AudioBridgeVersion in AudioBridge.kt
 
 kotlin {
     jvmToolchain(17)
