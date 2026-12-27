@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 
 interface Platform {
     val name: String
+    val isWeb: Boolean get() = false
 }
 
 expect fun getPlatform(): Platform

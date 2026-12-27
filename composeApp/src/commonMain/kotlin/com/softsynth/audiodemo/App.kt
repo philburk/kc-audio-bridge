@@ -80,7 +80,11 @@ fun App() {
             "Optimal Hardware Defaults: Rate = $optimalSampleRate Hz, Buffer = $optimalFramesPerBuffer frames",
             style = androidx.compose.ui.text.TextStyle(color = androidx.compose.ui.graphics.Color.Gray)
         )
-        
+        // Browsers hide the input and output devices to prevent tracking of the user.
+        if (getPlatform().isWeb) {
+            Text("Microphone permission needed to see all devices.")
+        }
+
         Row {
             Column {
                 Text("Output Device:")

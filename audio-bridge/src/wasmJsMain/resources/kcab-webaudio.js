@@ -367,6 +367,8 @@ function startWebAudioInput(deviceIdHash = -1, capacityInFrames = 8192) {
             if (track) {
                 activeInputDeviceName = track.label;
             }
+            // Permission may have just been granted, which reveals the other devices.
+            updateWasmDeviceList();
 
             audioContext.audioWorklet.addModule('kcab-input-stream.js').then(() => {
                 mediaStreamSource = audioContext.createMediaStreamSource(mediaStream);
@@ -445,6 +447,9 @@ async function getWasmAudioPermissionState() {
 async function requestWasmAudioPermission() {
     try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        // The browser hides most devices, and their names, until permission is granted.
+        // Some browsers hide them again when the stream stops, so do this first.
+        await updateWasmDeviceList();
         stream.getTracks().forEach(track => track.stop());
         return "granted";
     } catch (e) {
