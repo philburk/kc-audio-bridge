@@ -87,6 +87,7 @@ fun SineWaveDemo(
     var activeOutputDeviceName by remember { mutableStateOf("None") }
     var activeCapacity by remember { mutableStateOf(0) }
     var xRunCount by remember { mutableStateOf(0) }
+    var isGlitchRequested by remember { mutableStateOf(false) }
 
     var audioBridge by remember { mutableStateOf<AudioOutputBridge?>(null) }
     var audioStreamJob by remember { mutableStateOf<Job?>(null) }
@@ -127,6 +128,7 @@ fun SineWaveDemo(
         }
 
         isPlaying = true
+        isGlitchRequested = false
         activeOutputDeviceName = bridge.getCurrentDeviceName()
         onPlayingChanged(true)
 
@@ -151,6 +153,10 @@ fun SineWaveDemo(
 
             try {
                 while (isActive) {
+                    if (isGlitchRequested) {
+                        isGlitchRequested = false
+                        delay(GLITCH_MSEC.toLong()) // Pretend that the audio task was too slow.
+                    }
                     leftSine.generateBuffer(leftBuffer, bufferSizeFrames)
                     rightSine.generateBuffer(rightBuffer, bufferSizeFrames)
 
@@ -218,6 +224,13 @@ fun SineWaveDemo(
                 enabled = isPlaying
             ) {
                 Text("STOP")
+            }
+
+            Button(
+                onClick = { isGlitchRequested = true },
+                enabled = isPlaying
+            ) {
+                Text("GLITCH $GLITCH_MSEC msec")
             }
         }
 

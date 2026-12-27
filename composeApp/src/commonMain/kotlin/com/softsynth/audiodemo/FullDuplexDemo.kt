@@ -49,7 +49,7 @@ import kotlinx.coroutines.withContext
 import kotlin.concurrent.Volatile
 import kotlin.math.abs
 
-private const val GLITCH_MSEC = 100
+internal const val GLITCH_MSEC = 100
 private const val POLL_MSEC = 100L
 
 /** Copy a mono input to a stereo output. The fields are shared with the UI thread. */
