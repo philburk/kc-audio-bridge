@@ -349,8 +349,8 @@ object AudioBridgeVersion {
     // The top level build.gradle.kts reads the MAJOR, MINOR and REVISION numbers from this file
     // and uses them for the version of the published libraries. So keep them as simple constants.
     private const val MAJOR = 0
-    private const val MINOR = 4
-    private const val REVISION = 2
+    private const val MINOR = 5
+    private const val REVISION = 0
 
     // These are built from the updated values.
     val CODE: Int = ((MAJOR shl 16) + (MINOR shl 8)
