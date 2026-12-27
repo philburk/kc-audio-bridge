@@ -135,16 +135,16 @@ Run Gradle to build all targets (Android AAR, Desktop JAR, WasmJS Klib, iOS Klib
 
 ### Step 3: Package Artifacts into a ZIP Bundle
 
-Bundle the local Maven repository into a ZIP file for upload:
+Bundle the local Maven repository into a ZIP file for upload.
+*(Replace `0.4.0` with the actual version you are releasing).*
 
 ```bash
 cd audio-bridge/build/repos/maven-central
 zip -r ../../../../kc-audio-bridge-0.4.0.zip .
 cd -
 ```
-*(Replace `0.4.0` with the actual version you are releasing).*
 
-This creates `kc-audio-bridge-0.4.0.zip` in your project root directory.
+This creates `kc-audio-bridge-{version}.zip` in your project root directory.
 
 ### Step 4: Upload and Publish on Sonatype Central Portal
 
