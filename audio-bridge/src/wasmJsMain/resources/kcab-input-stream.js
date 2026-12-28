@@ -49,7 +49,8 @@ class CustomInputStream extends AudioWorkletProcessor {
     const framesPerBurst = input[0].length;
 
     // Check space in FIFO
-    let usedFrames = framesWritten - framesRead;
+    // "| 0" forces a 32-bit result so this still works after the counters wrap.
+    let usedFrames = (framesWritten - framesRead) | 0;
     if (usedFrames < 0) {
         usedFrames = 0;
     }

@@ -59,7 +59,8 @@ class CustomOutputStream extends AudioWorkletProcessor {
     const channelCount = output.length;
     const framesPerBurst = output[0].length;
 
-    let framesAvailable = framesWritten - framesRead;
+    // "| 0" forces a 32-bit result so this still works after the counters wrap.
+    let framesAvailable = (framesWritten - framesRead) | 0;
     if (framesAvailable < 0) {
         framesAvailable = 0;
     }

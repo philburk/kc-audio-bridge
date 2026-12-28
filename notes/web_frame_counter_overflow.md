@@ -1,8 +1,9 @@
 # Web audio stops when the frame counters overflow
 
-Status: not fixed. Found by reading the code on 2026-12-26. It has not been reproduced.
+Status: fixed on 2026-12-27. Reproduced with the old worklets in Node, and passes with the fix.
+It has not been run for 12 hours in a browser.
 
-## Problem
+## Problem (before the fix)
 
 The web FIFOs count frames in an `Int32Array` that is shared by Kotlin and the audio worklets.
 The counters wrap to a negative number after 2^31 frames. That is about 12.4 hours at 48000 Hz.
@@ -16,9 +17,10 @@ JavaScript subtracts them as doubles, so the difference is wrong while only one 
 * `kcab-input-stream.js`: the FIFO looks empty until `framesRead` also wraps. So an overflow
   in that short time would not be detected. It then recovers.
 
-## Suggested fix
+## Fix
 
-Force a 32-bit subtraction in both worklets.
+Force a 32-bit result for the subtraction in both worklets. JavaScript bitwise operators convert
+to 32-bit signed integers, so `| 0` removes the error of 2^32.
 
     let framesAvailable = (framesWritten - framesRead) | 0; // output
     let usedFrames = (framesWritten - framesRead) | 0;      // input
