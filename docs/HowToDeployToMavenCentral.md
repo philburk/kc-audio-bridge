@@ -159,7 +159,8 @@ This creates `kc-audio-bridge-{version}.zip` in your project root directory.
    * Javadoc and Sources JAR presence
    * GPG signatures against public keyservers
    * Checksums (`.md5`, `.sha1`, `.sha256`)
-8. When the status changes to **Validated** / **Ready**, click **Publish** (or **Drop** if you need to abort and fix an issue).
+8. Click Refresh occasionally because the page may not refresh automatically!
+9. When the status changes to **Validated** / **Ready**, click **Publish** (or **Drop** if you need to abort and fix an issue).
 
 ---
 
