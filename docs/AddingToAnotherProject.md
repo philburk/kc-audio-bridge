@@ -24,14 +24,18 @@ repositories {
 ```
 
 ### 2. Add Dependency
-Then add the dependency to your source sets (e.g., `commonMain`):
+The latest version on Maven Central is:
+[![Maven Central](https://img.shields.io/maven-central/v/com.softsynth/audio-bridge)](https://central.sonatype.com/artifact/com.softsynth/audio-bridge)
+
+Add the dependency to your source sets (e.g., `commonMain`).
+Replace `<latest-version>` with the version number shown above, without the "v".
 ```kotlin
 commonMain.dependencies {
-    implementation("com.softsynth:audio-bridge:0.3.0")
+    implementation("com.softsynth:audio-bridge:<latest-version>")
 }
 ```
 
-Look on [GitHub](https://github.com/philburk/kc-audio-bridge/releases) to find the latest release version.
+See the [release notes](https://github.com/philburk/kc-audio-bridge/releases) on GitHub.
 
 ## Method 2: Private Dependency on Maven Local
 
@@ -60,10 +64,12 @@ repositories {
 ```
 
 ### 3. Add Dependency
-Then add the dependency to your application's source sets (e.g., `commonMain`):
+Then add the dependency to your application's source sets (e.g., `commonMain`).
+Replace `<local-version>` with the version that you just built.
+It is the name of the newest folder in `~/.m2/repository/com/softsynth/audio-bridge`.
 ```kotlin
 commonMain.dependencies {
-    implementation("com.softsynth:audio-bridge:0.3.0")
+    implementation("com.softsynth:audio-bridge:<local-version>")
 }
 ```
 
@@ -71,7 +77,7 @@ commonMain.dependencies {
 
 ## WasmJS Specifics
 
-For **WasmJS** targets, the `audio-bridge` library relies on some external JavaScript files (`kcab-webaudio.js` and `kcab-output-stream.js`) to interface with the Web Audio API.
+For **WasmJS** targets, the `audio-bridge` library relies on some external JavaScript files (`kcab-webaudio.js`, `kcab-output-stream.js` and `kcab-input-stream.js`) to interface with the Web Audio API.
 See the [KSyn demo](https://github.com/philburk/ksyn/blob/main/demo/build.gradle.kts) for an example.
 
 The following code needs to be added to your "webApp/build.gradle.kts" file:
@@ -94,6 +100,7 @@ val copyAudioBridgeJsFiles = tasks.register<Copy>("copyAudioBridgeJsFiles") {
         // Only include the JS files we absolutely need from the JAR.
         include("kcab-webaudio.js")
         include("kcab-output-stream.js")
+        include("kcab-input-stream.js") // for audio input
     }
 
     // Set the destination directory for the copied files.
